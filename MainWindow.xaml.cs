@@ -19,7 +19,6 @@ namespace WindowsToolbelt;
 
 public partial class MainWindow : Window
 {
-    private const int TimerMinutes = 30;
     private const int DefaultBreakSeconds = 10;
     private static readonly int[] DefaultFrequentPomodoroMinutes = [20, 45, 60];
     private const int DefaultNudgeGraceMinutes = 5;
@@ -45,15 +44,16 @@ public partial class MainWindow : Window
     private readonly IntPtr _sittingSmallIconHandle;
     private readonly IntPtr _sittingLargeIconHandle;
     private TimeSpan _timeRemaining;
-    private TimeSpan _currentPomodoroDuration = TimeSpan.FromMinutes(TimerMinutes);
+    private TimeSpan _currentPomodoroDuration = TimeSpan.FromMinutes(TimerDurations.DefaultSittingMinutes);
     private bool _isRunning;
     private TimerPhase _phase = TimerPhase.Pomodoro;
     private DeskMode _currentDeskMode = DeskMode.Sitting;
-    private int _currentPomodoroMinutes = TimerMinutes;
+    private int _currentPomodoroMinutes = TimerDurations.DefaultSittingMinutes;
     private bool _hasStartedCurrentPomodoro;
     private bool _sittingStartReminderShown;
     private bool _sittingMidpointReminderShown;
     private bool _isUpdatingDeskModeControls;
+    private bool _isUpdatingDurationControls;
     private readonly DispatcherTimer _nudgeTimer;
     private DateTime _idleSince = DateTime.Now;
     private DateTime? _lastNudgeAt;
@@ -90,6 +90,7 @@ public partial class MainWindow : Window
         _currentDeskMode = _settings.NextDeskMode;
         BreakSecondsBox.Text = _settings.BreakSeconds.ToString(CultureInfo.InvariantCulture);
         UpdateDeskModeControls();
+        InitializeDurationControls();
         RenderFrequentTimes();
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _timer.Tick += Timer_Tick;
@@ -392,8 +393,14 @@ public partial class MainWindow : Window
 
     private void SetPomodoroReady()
     {
-        SetPomodoroMinutes(TimerMinutes, false);
+        SetPomodoroMinutes(GetDeskDefaultMinutes(), false);
     }
+
+    private int GetDeskDefaultMinutes() =>
+        TimerDurations.GetDeskDefault(_currentDeskMode == DeskMode.Sitting, _settings.SittingMinutes, _settings.StandingMinutes);
+
+    private bool IsCurrentPomodoroUntouched() =>
+        TimerDurations.IsUntouchedPomodoro(_phase == TimerPhase.Pomodoro, _isRunning, _timeRemaining, _currentPomodoroDuration);
 
     private void SetPomodoroMinutes(int minutes, bool startImmediately)
     {
@@ -404,6 +411,7 @@ public partial class MainWindow : Window
         _timeRemaining = _currentPomodoroDuration;
         _phase = TimerPhase.Pomodoro;
         ResetPomodoroReminderState();
+        ShowCurrentMinutes(minutes);
         UpdateDisplay();
         SetStartButtonState();
 
@@ -529,6 +537,57 @@ public partial class MainWindow : Window
         }
     }
 
+    private void InitializeDurationControls()
+    {
+        _isUpdatingDurationControls = true;
+        foreach (var box in new[] { CurrentMinutesComboBox, SittingDefaultComboBox, StandingDefaultComboBox })
+        {
+            foreach (var minutes in TimerDurations.Steps)
+                box.Items.Add(new ComboBoxItem { Content = TimerDurations.FormatStep(minutes), Tag = minutes });
+        }
+
+        SelectStep(SittingDefaultComboBox, _settings.SittingMinutes);
+        SelectStep(StandingDefaultComboBox, _settings.StandingMinutes);
+        _isUpdatingDurationControls = false;
+    }
+
+    // Shows the current length in the Timer dropdown, or nothing when it is not a 5-minute step.
+    private void ShowCurrentMinutes(int? minutes)
+    {
+        _isUpdatingDurationControls = true;
+        SelectStep(CurrentMinutesComboBox, minutes);
+        _isUpdatingDurationControls = false;
+    }
+
+    private static void SelectStep(ComboBox box, int? minutes) =>
+        box.SelectedItem = box.Items.OfType<ComboBoxItem>().FirstOrDefault(item => item.Tag is int value && value == minutes);
+
+    private void CurrentMinutesComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isUpdatingDurationControls || CurrentMinutesComboBox.SelectedItem is not ComboBoxItem { Tag: int minutes })
+            return;
+
+        StopFlashTaskbar();
+        SetPomodoroMinutes(minutes, false);
+    }
+
+    private void DeskDefaultComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isUpdatingDurationControls || sender is not ComboBox { SelectedItem: ComboBoxItem { Tag: int minutes } } box)
+            return;
+
+        var isSitting = box == SittingDefaultComboBox;
+        if (isSitting)
+            _settings.SittingMinutes = minutes;
+        else
+            _settings.StandingMinutes = minutes;
+        TrySaveSettings();
+
+        // A ready pomodoro for this desk mode picks up its new default straight away.
+        if (isSitting == (_currentDeskMode == DeskMode.Sitting) && IsCurrentPomodoroUntouched())
+            SetPomodoroMinutes(minutes, false);
+    }
+
     private void FrequentMinutesButton_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: int minutes })
@@ -554,11 +613,15 @@ public partial class MainWindow : Window
         if (_currentDeskMode == deskMode)
             return;
 
+        var wasUntouched = IsCurrentPomodoroUntouched();
         _currentDeskMode = deskMode;
         _settings.NextDeskMode = deskMode;
         ResetPomodoroReminderState();
         UpdateDeskModeControls();
-        UpdateDisplay();
+        if (wasUntouched)
+            SetPomodoroMinutes(GetDeskDefaultMinutes(), false);
+        else
+            UpdateDisplay();
         TrySaveSettings();
 
         if (_phase == TimerPhase.Pomodoro && _isRunning)
@@ -854,6 +917,7 @@ public partial class MainWindow : Window
         _currentPomodoroDuration = TimeSpan.FromSeconds(5);
         _timeRemaining = TimeSpan.FromSeconds(5);
         ResetPomodoroReminderState();
+        ShowCurrentMinutes(null);
         UpdateDisplay();
         if (!_isRunning) TogglePlayPause();
     }
@@ -1215,6 +1279,8 @@ public partial class MainWindow : Window
         public List<int> FrequentPomodoroMinutes { get; set; } = [..DefaultFrequentPomodoroMinutes];
         public DeskMode? LastCompletedDeskMode { get; set; }
         public DeskMode NextDeskMode { get; set; } = DeskMode.Sitting;
+        public int SittingMinutes { get; set; } = TimerDurations.DefaultSittingMinutes;
+        public int StandingMinutes { get; set; } = TimerDurations.DefaultStandingMinutes;
         public bool NudgeEnabled { get; set; } = true;
         public int NudgeGraceMinutes { get; set; } = DefaultNudgeGraceMinutes;
         public int NudgeRepeatMinutes { get; set; } = DefaultNudgeRepeatMinutes;
@@ -1276,6 +1342,9 @@ public partial class MainWindow : Window
 
         if (!Enum.IsDefined(settings.NextDeskMode))
             settings.NextDeskMode = DeskMode.Sitting;
+
+        settings.SittingMinutes = TimerDurations.NormalizeStep(settings.SittingMinutes, TimerDurations.DefaultSittingMinutes);
+        settings.StandingMinutes = TimerDurations.NormalizeStep(settings.StandingMinutes, TimerDurations.DefaultStandingMinutes);
 
         if (settings.NudgeGraceMinutes is < 1 or > 1440)
             settings.NudgeGraceMinutes = DefaultNudgeGraceMinutes;
