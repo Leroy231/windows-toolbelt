@@ -1,7 +1,7 @@
 <Window x:Class="WindowsToolbelt.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Windows Toolbelt" Height="575" Width="520"
+        Title="Windows Toolbelt" Height="700" Width="520"
         Icon="icon.ico"
         ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen">
     <Window.TaskbarItemInfo>
@@ -19,12 +19,16 @@
                 <ThumbButtonInfo x:Name="RestoreLayoutThumbButton"
                                  Description="Restore window layout"
                                  Click="RestoreLayout_Click"/>
+                <ThumbButtonInfo x:Name="SnoozeNudgeThumbButton"
+                                 Description="Snooze idle nudges for 30 minutes"
+                                 Click="SnoozeNudgeThumbButton_Click"/>
             </TaskbarItemInfo.ThumbButtonInfos>
         </TaskbarItemInfo>
     </Window.TaskbarItemInfo>
     <Grid Margin="20">
         <Grid.RowDefinitions>
             <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -148,8 +152,54 @@
                            Foreground="Gray" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
             </StackPanel>
         </GroupBox>
+        <GroupBox Header="Idle nudge" Grid.Row="4" Margin="0,0,0,8" Padding="10,6">
+            <StackPanel>
+                <DockPanel LastChildFill="False">
+                    <CheckBox x:Name="NudgeEnabledCheckBox" DockPanel.Dock="Left"
+                              Content="Nudge me when the timer is stopped"
+                              VerticalAlignment="Center" FontSize="11"
+                              Checked="NudgeEnabledCheckBox_Changed"
+                              Unchecked="NudgeEnabledCheckBox_Changed"/>
+                    <Button x:Name="ResumeNudgeButton" DockPanel.Dock="Right" Content="Resume"
+                            Height="24" FontSize="11" Padding="8,0" Margin="6,0,0,0"
+                            ToolTip="End the snooze now" Visibility="Collapsed"
+                            Click="ResumeNudge_Click"/>
+                    <Button x:Name="SnoozeNudgeButton" DockPanel.Dock="Right" Content="Snooze ▾"
+                            Height="24" FontSize="11" Padding="8,0"
+                            ToolTip="Pause nudges for a while"
+                            Click="SnoozeNudgeButton_Click">
+                        <Button.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="15 minutes" Tag="15" Click="SnoozeNudgeMenuItem_Click"/>
+                                <MenuItem Header="30 minutes" Tag="30" Click="SnoozeNudgeMenuItem_Click"/>
+                                <MenuItem Header="1 hour" Tag="60" Click="SnoozeNudgeMenuItem_Click"/>
+                                <MenuItem Header="Rest of today" Tag="today" Click="SnoozeNudgeMenuItem_Click"/>
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
+                </DockPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                    <TextBlock Text="Active" FontSize="11" Foreground="Gray"
+                               VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <TextBox x:Name="NudgeActiveFromBox" Width="64" Height="24" FontSize="11"
+                             VerticalContentAlignment="Center" MaxLength="8"
+                             AutomationProperties.Name="Nudges active from"/>
+                    <TextBlock Text="to" FontSize="11" Foreground="Gray"
+                               VerticalAlignment="Center" Margin="6,0"/>
+                    <TextBox x:Name="NudgeActiveUntilBox" Width="64" Height="24" FontSize="11"
+                             VerticalContentAlignment="Center" MaxLength="8" Margin="0,0,6,0"
+                             AutomationProperties.Name="Nudges active until"/>
+                    <Button Content="Save" Height="24" FontSize="11" Foreground="Gray" Padding="6,0"
+                            Click="SaveNudgeHours_Click"/>
+                    <TextBlock x:Name="NudgeHoursError" FontSize="10" Foreground="Firebrick"
+                               VerticalAlignment="Center" Margin="8,0,0,0"/>
+                </StackPanel>
+                <TextBlock x:Name="NudgeStatus" FontSize="11" Foreground="Gray" Margin="0,6,0,0"
+                           TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            </StackPanel>
+        </GroupBox>
         <!-- Attribution -->
-        <TextBlock Grid.Row="4" HorizontalAlignment="Center" FontSize="9"
+        <TextBlock Grid.Row="5" HorizontalAlignment="Center" FontSize="9"
                    Foreground="Gray" Margin="0,4,0,0">
             <Hyperlink NavigateUri="https://icons8.com/icon/lPmL0NaypRwo/tomato"
                        RequestNavigate="Hyperlink_RequestNavigate">Tomato</Hyperlink>

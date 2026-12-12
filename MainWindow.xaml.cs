@@ -22,6 +22,17 @@ public partial class MainWindow : Window
     private const int TimerMinutes = 30;
     private const int DefaultBreakSeconds = 10;
     private static readonly int[] DefaultFrequentPomodoroMinutes = [20, 45, 60];
+    private const int DefaultNudgeGraceMinutes = 5;
+    private const int DefaultNudgeRepeatMinutes = 10;
+    private static readonly TimeOnly DefaultNudgeActiveFrom = new(5, 0);
+    private static readonly TimeOnly DefaultNudgeActiveUntil = new(22, 0);
+    private static readonly TimeSpan NudgeCheckInterval = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan NudgeAwayAfter = TimeSpan.FromMinutes(5);
+    private const int ThumbSnoozeMinutes = 30;
+    private const string NudgeToastTag = "idle-nudge";
+    private const string ToastActionKey = "action";
+    private const string SnoozeInputId = "snoozeFor";
+    private const string SnoozeRestOfToday = "today";
 
     private readonly DispatcherTimer _timer;
     private readonly AppSettings _settings;
@@ -43,6 +54,11 @@ public partial class MainWindow : Window
     private bool _sittingStartReminderShown;
     private bool _sittingMidpointReminderShown;
     private bool _isUpdatingDeskModeControls;
+    private readonly DispatcherTimer _nudgeTimer;
+    private DateTime _idleSince = DateTime.Now;
+    private DateTime? _lastNudgeAt;
+    private bool _isUpdatingNudgeControls;
+    private bool? _thumbShowsResume;
 
     private const string RegistryKeyPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
     private const string RegistryValueName = "WindowsToolbelt";
@@ -86,6 +102,21 @@ public partial class MainWindow : Window
         if (_windowLayout.HasSavedLayout)
             LayoutStatus.Text = "Saved layout ready to restore.";
         UpdateLayoutButtons();
+
+        _isUpdatingNudgeControls = true;
+        NudgeEnabledCheckBox.IsChecked = _settings.NudgeEnabled;
+        _isUpdatingNudgeControls = false;
+        ShowNudgeHours();
+        ToastNotificationManagerCompat.OnActivated += OnToastActivated;
+        _nudgeTimer = new DispatcherTimer { Interval = NudgeCheckInterval };
+        _nudgeTimer.Tick += NudgeTimer_Tick;
+        _nudgeTimer.Start();
+        Closed += (_, _) =>
+        {
+            _nudgeTimer.Stop();
+            ToastNotificationManagerCompat.OnActivated -= OnToastActivated;
+        };
+        UpdateNudgeControls();
     }
 
     private async void SaveLayout_Click(object? sender, EventArgs e) => await RunLayoutActionAsync(save: true);
@@ -239,7 +270,7 @@ public partial class MainWindow : Window
         if (_isRunning)
         {
             _timer.Stop();
-            _isRunning = false;
+            MarkStopped();
             SetStartButtonState();
         }
         else
@@ -254,6 +285,7 @@ public partial class MainWindow : Window
         _timer.Start();
         _isRunning = true;
         SetPauseButtonState();
+        OnTimerStartedForNudges();
 
         if (_phase == TimerPhase.Pomodoro && !_hasStartedCurrentPomodoro)
         {
@@ -262,11 +294,18 @@ public partial class MainWindow : Window
         }
     }
 
+    private void MarkStopped()
+    {
+        if (_isRunning)
+            _idleSince = DateTime.Now;
+        _isRunning = false;
+    }
+
     private void DoReset()
     {
         StopFlashTaskbar();
         _timer.Stop();
-        _isRunning = false;
+        MarkStopped();
         SetStartButtonState();
         ResetTimer();
     }
@@ -280,7 +319,7 @@ public partial class MainWindow : Window
             _timeRemaining = TimeSpan.Zero;
             UpdateDisplay();
             _timer.Stop();
-            _isRunning = false;
+            MarkStopped();
             SetStartButtonState();
             OnTimerComplete();
             return;
@@ -359,7 +398,7 @@ public partial class MainWindow : Window
     private void SetPomodoroMinutes(int minutes, bool startImmediately)
     {
         _timer.Stop();
-        _isRunning = false;
+        MarkStopped();
         _currentPomodoroMinutes = minutes;
         _currentPomodoroDuration = TimeSpan.FromMinutes(minutes);
         _timeRemaining = _currentPomodoroDuration;
@@ -873,6 +912,302 @@ public partial class MainWindow : Window
 
     #endregion
 
+    #region Idle Nudge
+
+    private NudgeOptions CreateNudgeOptions() => new(
+        _settings.NudgeEnabled,
+        TimeSpan.FromMinutes(_settings.NudgeGraceMinutes),
+        TimeSpan.FromMinutes(_settings.NudgeRepeatMinutes),
+        _settings.NudgeActiveFrom,
+        _settings.NudgeActiveUntil,
+        NudgeAwayAfter);
+
+    private DateTime? GetActiveSnooze(DateTime now) =>
+        _settings.NudgeSnoozedUntil?.LocalDateTime is { } until && until > now ? until : null;
+
+    private void NudgeTimer_Tick(object? sender, EventArgs e)
+    {
+        var now = DateTime.Now;
+        if (_settings.NudgeSnoozedUntil != null && GetActiveSnooze(now) == null)
+        {
+            _settings.NudgeSnoozedUntil = null;
+            TrySaveSettings();
+        }
+
+        if (NudgePolicy.ShouldNudge(now, _isRunning, _idleSince, _lastNudgeAt, GetTimeSinceLastInput(), GetActiveSnooze(now), CreateNudgeOptions()))
+        {
+            _lastNudgeAt = now;
+            ShowIdleNudgeToast();
+        }
+
+        UpdateNudgeControls();
+    }
+
+    private void OnTimerStartedForNudges()
+    {
+        _lastNudgeAt = null;
+        if (_settings.NudgeSnoozedUntil != null)
+        {
+            _settings.NudgeSnoozedUntil = null;
+            TrySaveSettings();
+        }
+
+        RemoveIdleNudgeToast();
+        UpdateNudgeControls();
+    }
+
+    private void ShowIdleNudgeToast()
+    {
+        var (title, body, startLabel) = _phase == TimerPhase.Break
+            ? ("Your break is ready", "Start it when you step away from the desk.", "Start break")
+            : _timeRemaining < _currentPomodoroDuration
+                ? ("Pomodoro paused", $"{FormatTimeRemaining(_timeRemaining)} left. Resume when you're back on it.", "Resume")
+                : ("Timer isn't running", $"Start a {_currentPomodoroMinutes}-minute pomodoro?", "Start");
+
+        new ToastContentBuilder()
+            .AddText(title)
+            .AddText(body)
+            .AddToastInput(new ToastSelectionBox(SnoozeInputId)
+            {
+                DefaultSelectionBoxItemId = "30",
+                Items =
+                {
+                    new ToastSelectionBoxItem("15", "15 minutes"),
+                    new ToastSelectionBoxItem("30", "30 minutes"),
+                    new ToastSelectionBoxItem("60", "1 hour"),
+                    new ToastSelectionBoxItem(SnoozeRestOfToday, "Rest of today")
+                }
+            })
+            .AddButton(new ToastButton().SetContent(startLabel).AddArgument(ToastActionKey, "start"))
+            .AddButton(new ToastButton().SetContent("Snooze").AddArgument(ToastActionKey, "snooze"))
+            .Show(toast =>
+            {
+                toast.Tag = NudgeToastTag;
+                toast.Group = NudgeToastTag;
+                toast.ExpirationTime = DateTimeOffset.Now.AddMinutes(_settings.NudgeRepeatMinutes);
+            });
+    }
+
+    private static void RemoveIdleNudgeToast()
+    {
+        try
+        {
+            ToastNotificationManagerCompat.History.Remove(NudgeToastTag, NudgeToastTag);
+        }
+        catch
+        {
+            // Clearing a stale nudge is best effort; it expires on its own.
+        }
+    }
+
+    // Toast activations arrive on a background thread, including clicks on the other toasts' bodies.
+    private void OnToastActivated(ToastNotificationActivatedEventArgsCompat e)
+    {
+        var args = ToastArguments.Parse(e.Argument);
+        args.TryGetValue(ToastActionKey, out var action);
+        var snoozeChoice = e.UserInput.TryGetValue(SnoozeInputId, out var value) ? value as string : null;
+
+        if (Dispatcher.HasShutdownStarted)
+            return;
+
+        Dispatcher.BeginInvoke(() =>
+        {
+            switch (action)
+            {
+                case "start":
+                    if (!_isRunning)
+                        TogglePlayPause();
+                    break;
+                case "snooze":
+                    SnoozeNudges(snoozeChoice);
+                    break;
+                default:
+                    BringToFront();
+                    break;
+            }
+        });
+    }
+
+    private void BringToFront()
+    {
+        if (WindowState == WindowState.Minimized)
+            WindowState = WindowState.Normal;
+        Show();
+        Activate();
+    }
+
+    private void SnoozeNudges(string? choice)
+    {
+        var now = DateTime.Now;
+        var until = choice == SnoozeRestOfToday
+            ? now.Date.AddDays(1)
+            : now.AddMinutes(int.TryParse(choice, NumberStyles.None, CultureInfo.InvariantCulture, out var minutes) && minutes > 0
+                ? minutes
+                : ThumbSnoozeMinutes);
+
+        _settings.NudgeSnoozedUntil = until;
+        TrySaveSettings();
+        RemoveIdleNudgeToast();
+        UpdateNudgeControls();
+    }
+
+    private void ResumeNudges()
+    {
+        _settings.NudgeSnoozedUntil = null;
+        TrySaveSettings();
+        RestartNudgeGrace();
+        UpdateNudgeControls();
+    }
+
+    // A deliberate change to nudges should not fire one straight away.
+    private void RestartNudgeGrace()
+    {
+        _lastNudgeAt = null;
+        if (!_isRunning)
+            _idleSince = DateTime.Now;
+    }
+
+    private void SnoozeNudgeButton_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = SnoozeNudgeButton.ContextMenu;
+        menu.PlacementTarget = SnoozeNudgeButton;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
+
+    private void SnoozeNudgeMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { Tag: string choice })
+            SnoozeNudges(choice);
+    }
+
+    private void ResumeNudge_Click(object sender, RoutedEventArgs e) => ResumeNudges();
+
+    private void SnoozeNudgeThumbButton_Click(object? sender, EventArgs e)
+    {
+        if (GetActiveSnooze(DateTime.Now) != null)
+            ResumeNudges();
+        else
+            SnoozeNudges(ThumbSnoozeMinutes.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private void NudgeEnabledCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingNudgeControls)
+            return;
+
+        _settings.NudgeEnabled = NudgeEnabledCheckBox.IsChecked == true;
+        if (!_settings.NudgeEnabled)
+            RemoveIdleNudgeToast();
+        RestartNudgeGrace();
+        TrySaveSettings();
+        UpdateNudgeControls();
+    }
+
+    private void SaveNudgeHours_Click(object sender, RoutedEventArgs e)
+    {
+        NudgeHoursError.Text = string.Empty;
+
+        if (!TryParseClock(NudgeActiveFromBox.Text, out var from) ||
+            !TryParseClock(NudgeActiveUntilBox.Text, out var until))
+        {
+            NudgeHoursError.Text = "Enter times like 05:00.";
+            return;
+        }
+
+        _settings.NudgeActiveFrom = from;
+        _settings.NudgeActiveUntil = until;
+        if (!TrySaveSettings())
+        {
+            NudgeHoursError.Text = "Could not save setting.";
+            return;
+        }
+
+        ShowNudgeHours();
+        UpdateNudgeControls();
+    }
+
+    private void ShowNudgeHours()
+    {
+        NudgeActiveFromBox.Text = FormatClock(_settings.NudgeActiveFrom);
+        NudgeActiveUntilBox.Text = FormatClock(_settings.NudgeActiveUntil);
+    }
+
+    private static bool TryParseClock(string text, out TimeOnly time) =>
+        TimeOnly.TryParse(text.Trim(), CultureInfo.CurrentCulture, DateTimeStyles.None, out time) ||
+        TimeOnly.TryParse(text.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.None, out time);
+
+    private static string FormatClock(TimeOnly time) => time.ToString("t", CultureInfo.CurrentCulture);
+
+    private void UpdateNudgeControls()
+    {
+        var now = DateTime.Now;
+        var snoozedUntil = GetActiveSnooze(now);
+        var enabled = _settings.NudgeEnabled;
+
+        SnoozeNudgeButton.IsEnabled = enabled;
+        ResumeNudgeButton.Visibility = enabled && snoozedUntil != null ? Visibility.Visible : Visibility.Collapsed;
+        SnoozeNudgeThumbButton.IsEnabled = enabled;
+
+        var showResume = snoozedUntil != null;
+        if (_thumbShowsResume != showResume)
+        {
+            _thumbShowsResume = showResume;
+            SnoozeNudgeThumbButton.Description = showResume
+                ? "Resume idle nudges"
+                : $"Snooze idle nudges for {ThumbSnoozeMinutes} minutes";
+            SnoozeNudgeThumbButton.ImageSource = CreateGlyphIcon(showResume ? "" : "");
+        }
+
+        NudgeStatus.Text = GetNudgeStatusText(now, snoozedUntil);
+    }
+
+    private string GetNudgeStatusText(DateTime now, DateTime? snoozedUntil)
+    {
+        if (!_settings.NudgeEnabled)
+            return "Nudges are off.";
+
+        if (snoozedUntil is { } until)
+        {
+            if (until == now.Date.AddDays(1))
+                return "Snoozed for the rest of today.";
+            return until.Date == now.Date
+                ? $"Snoozed until {until.ToString("t", CultureInfo.CurrentCulture)}."
+                : $"Snoozed until {until.ToString("g", CultureInfo.CurrentCulture)}.";
+        }
+
+        if (!NudgePolicy.IsWithinActiveHours(TimeOnly.FromDateTime(now), _settings.NudgeActiveFrom, _settings.NudgeActiveUntil))
+            return $"Outside active hours. Nudges resume at {FormatClock(_settings.NudgeActiveFrom)}.";
+
+        if (_isRunning)
+            return "Timer is running.";
+
+        return $"Nudges after {_settings.NudgeGraceMinutes} min stopped, then every {_settings.NudgeRepeatMinutes} min.";
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LASTINPUTINFO
+    {
+        public uint cbSize;
+        public uint dwTime;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
+
+    private static TimeSpan GetTimeSinceLastInput()
+    {
+        var info = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf<LASTINPUTINFO>() };
+        if (!GetLastInputInfo(ref info))
+            return TimeSpan.Zero;
+
+        // Both counters are milliseconds since boot and wrap together after ~49 days.
+        return TimeSpan.FromMilliseconds(unchecked((uint)Environment.TickCount - info.dwTime));
+    }
+
+    #endregion
+
     #region Settings
 
     private sealed class AppSettings
@@ -881,6 +1216,12 @@ public partial class MainWindow : Window
         public List<int> FrequentPomodoroMinutes { get; set; } = [..DefaultFrequentPomodoroMinutes];
         public DeskMode? LastCompletedDeskMode { get; set; }
         public DeskMode NextDeskMode { get; set; } = DeskMode.Sitting;
+        public bool NudgeEnabled { get; set; } = true;
+        public int NudgeGraceMinutes { get; set; } = DefaultNudgeGraceMinutes;
+        public int NudgeRepeatMinutes { get; set; } = DefaultNudgeRepeatMinutes;
+        public TimeOnly NudgeActiveFrom { get; set; } = DefaultNudgeActiveFrom;
+        public TimeOnly NudgeActiveUntil { get; set; } = DefaultNudgeActiveUntil;
+        public DateTimeOffset? NudgeSnoozedUntil { get; set; }
     }
 
     private enum TimerPhase
@@ -936,6 +1277,12 @@ public partial class MainWindow : Window
 
         if (!Enum.IsDefined(settings.NextDeskMode))
             settings.NextDeskMode = DeskMode.Sitting;
+
+        if (settings.NudgeGraceMinutes is < 1 or > 1440)
+            settings.NudgeGraceMinutes = DefaultNudgeGraceMinutes;
+
+        if (settings.NudgeRepeatMinutes is < 1 or > 1440)
+            settings.NudgeRepeatMinutes = DefaultNudgeRepeatMinutes;
 
         return settings;
     }

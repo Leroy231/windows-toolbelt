@@ -1,10 +1,11 @@
 # Windows Toolbelt
 
-A collection of Windows desktop utilities: a Pomodoro timer and saved window layouts.
+A collection of Windows desktop utilities: a Pomodoro timer with idle nudges and saved window layouts.
 
 ## Features
 
 - **Pomodoro:** configurable sessions, breaks, frequent durations, sitting/standing reminders, taskbar progress, sound and notifications.
+- **Idle nudge:** when the timer has been stopped for 5 minutes, a notification reminds you to start (or resume) it, repeating every 10 minutes. Its **Start** button starts the timer; **Snooze** pauses nudges for 15 minutes, 30 minutes, 1 hour or the rest of the day. Snooze and Resume are also in the app and the taskbar hover preview (30 minutes). Nudges only fire during active hours (default 5:00 AM to 10:00 PM, editable in the app), never while you've been away from the keyboard for 5 minutes, and starting the timer ends any snooze. The 5 and 10 minute timings can be changed with `NudgeGraceMinutes` and `NudgeRepeatMinutes` in `settings.json`.
 - **Window layout:** click **Save layout** to replace the saved snapshot with the positions, sizes, monitors and minimized/maximized states of your currently open desktop windows. Click **Restore layout** to apply it. Both actions also appear beside Start/Pause and Reset in the taskbar hover preview, and work independently of the timer.
 
 Layouts persist at `%APPDATA%\WindowsToolbelt\window-layout.json`. Restore matches existing windows, skips closed or ambiguous windows, and reports any windows Windows would not allow it to move (for example, an elevated app). It does not launch applications or switch virtual desktops. Hidden windows, tool windows and windows on other virtual desktops are excluded. If a monitor is disconnected or its work area changes, restored windows are fitted onto an available display. Each save replaces the previous layout.
@@ -58,3 +59,11 @@ dotnet run --project tests/WindowLayoutChecks/WindowLayoutChecks.csproj -c Relea
 ```
 
 The checks exercise persistence, matching, normal/minimized/maximized placement and changed monitor work areas using disposable test windows. They never restore your other desktop windows.
+
+## Validate idle nudges
+
+```powershell
+dotnet run --project tests/NudgeChecks/NudgeChecks.csproj -c Release
+```
+
+The checks cover the grace period, repeat interval, snooze, away detection and active hours, including overnight windows.
