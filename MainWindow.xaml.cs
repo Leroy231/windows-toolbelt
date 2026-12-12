@@ -1046,6 +1046,9 @@ public partial class MainWindow : Window
                 toast.Group = NudgeToastTag;
                 toast.ExpirationTime = DateTimeOffset.Now.AddMinutes(_settings.NudgeRepeatMinutes);
             });
+
+        // Flashes the taskbar button until the window comes to the foreground or the nudge is dealt with.
+        FlashTaskbar();
     }
 
     private static void RemoveIdleNudgeToast()
@@ -1108,6 +1111,7 @@ public partial class MainWindow : Window
         _settings.NudgeSnoozedUntil = until;
         TrySaveSettings();
         RemoveIdleNudgeToast();
+        StopFlashTaskbar();
         UpdateNudgeControls();
     }
 
@@ -1161,7 +1165,10 @@ public partial class MainWindow : Window
 
         _settings.NudgeEnabled = NudgeEnabledCheckBox.IsChecked == true;
         if (!_settings.NudgeEnabled)
+        {
             RemoveIdleNudgeToast();
+            StopFlashTaskbar();
+        }
         RestartNudgeGrace();
         TrySaveSettings();
         UpdateNudgeControls();
