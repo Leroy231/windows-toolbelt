@@ -21,6 +21,7 @@ internal static class Program
             ActiveHours();
             ShouldNudge();
             NextActiveStart();
+            ToastText();
             Console.WriteLine($"PASS: {_checks} nudge checks.");
             return 0;
         }
@@ -83,6 +84,23 @@ internal static class Program
             "late evening resumes next morning");
         Check(NudgePolicy.NextActiveStart(new DateTime(2026, 12, 14, 2, 0, 0), from, until) == new DateTime(2026, 12, 14, 5, 0, 0),
             "early morning resumes the same morning");
+    }
+
+    private static void ToastText()
+    {
+        var thirty = TimeSpan.FromMinutes(30);
+
+        var ready = NudgePolicy.GetToastText(isBreak: false, remaining: thirty, duration: thirty, pomodoroMinutes: 30);
+        Check(ready == new NudgeToastText("Timer isn't running", "Start a 30-minute pomodoro?", "Start"), "fresh pomodoro offers start");
+
+        var paused = NudgePolicy.GetToastText(isBreak: false, remaining: TimeSpan.FromSeconds(754), duration: thirty, pomodoroMinutes: 30);
+        Check(paused == new NudgeToastText("Pomodoro paused", "12:34 left. Resume when you're back on it.", "Resume"), "paused pomodoro offers resume with time left");
+
+        var hourLeft = NudgePolicy.GetToastText(isBreak: false, remaining: TimeSpan.FromMinutes(61), duration: TimeSpan.FromMinutes(90), pomodoroMinutes: 90);
+        Check(hourLeft.Body == "1:01:00 left. Resume when you're back on it.", "paused time over an hour shows hours");
+
+        var breakReady = NudgePolicy.GetToastText(isBreak: true, remaining: TimeSpan.FromSeconds(10), duration: thirty, pomodoroMinutes: 30);
+        Check(breakReady == new NudgeToastText("Your break is ready", "Start it when you step away from the desk.", "Start break"), "ready break offers start break");
     }
 
     private static bool Nudge(

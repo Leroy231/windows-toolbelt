@@ -119,6 +119,11 @@
                         Margin="8,0,0,0"
                         Width="60" Height="24" FontSize="11" Foreground="Gray"
                         Click="DebugButton_Click"/>
+                <Button x:Name="TestNudgeButton" Content="Test nudge"
+                        Margin="8,0,0,0"
+                        Height="24" FontSize="11" Foreground="Gray" Padding="6,0"
+                        ToolTip="Show the idle nudge notification now"
+                        Click="TestNudgeButton_Click"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <TextBlock Text="Break" FontSize="11" Foreground="Gray"

@@ -958,15 +958,11 @@ public partial class MainWindow : Window
 
     private void ShowIdleNudgeToast()
     {
-        var (title, body, startLabel) = _phase == TimerPhase.Break
-            ? ("Your break is ready", "Start it when you step away from the desk.", "Start break")
-            : _timeRemaining < _currentPomodoroDuration
-                ? ("Pomodoro paused", $"{FormatTimeRemaining(_timeRemaining)} left. Resume when you're back on it.", "Resume")
-                : ("Timer isn't running", $"Start a {_currentPomodoroMinutes}-minute pomodoro?", "Start");
+        var text = NudgePolicy.GetToastText(_phase == TimerPhase.Break, _timeRemaining, _currentPomodoroDuration, _currentPomodoroMinutes);
 
         new ToastContentBuilder()
-            .AddText(title)
-            .AddText(body)
+            .AddText(text.Title)
+            .AddText(text.Body)
             .AddToastInput(new ToastSelectionBox(SnoozeInputId)
             {
                 DefaultSelectionBoxItemId = "30",
@@ -978,7 +974,7 @@ public partial class MainWindow : Window
                     new ToastSelectionBoxItem(SnoozeRestOfToday, "Rest of today")
                 }
             })
-            .AddButton(new ToastButton().SetContent(startLabel).AddArgument(ToastActionKey, "start"))
+            .AddButton(new ToastButton().SetContent(text.StartLabel).AddArgument(ToastActionKey, "start"))
             .AddButton(new ToastButton().SetContent("Snooze").AddArgument(ToastActionKey, "snooze"))
             .Show(toast =>
             {
@@ -1066,6 +1062,9 @@ public partial class MainWindow : Window
         if (!_isRunning)
             _idleSince = DateTime.Now;
     }
+
+    // Debug: shows the nudge now, ignoring grace, snooze, active hours and away time, without moving the schedule.
+    private void TestNudgeButton_Click(object sender, RoutedEventArgs e) => ShowIdleNudgeToast();
 
     private void SnoozeNudgeButton_Click(object sender, RoutedEventArgs e)
     {

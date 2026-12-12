@@ -9,6 +9,9 @@ public sealed record NudgeOptions(
     TimeOnly ActiveUntil,
     TimeSpan AwayAfter);
 
+/// <summary>What an idle nudge toast says, and the label of its start button.</summary>
+public sealed record NudgeToastText(string Title, string Body, string StartLabel);
+
 /// <summary>Pure rules for the idle-timer nudge, kept free of UI and Windows calls so they can be checked directly.</summary>
 public static class NudgePolicy
 {
@@ -58,6 +61,21 @@ public static class NudgePolicy
             return false;
 
         return lastNudgeAt is not { } last || now - last >= options.Repeat;
+    }
+
+    /// <summary>Words the nudge to the stopped timer's state: a ready break, a paused pomodoro or a fresh one.</summary>
+    public static NudgeToastText GetToastText(bool isBreak, TimeSpan remaining, TimeSpan duration, int pomodoroMinutes)
+    {
+        if (isBreak)
+            return new("Your break is ready", "Start it when you step away from the desk.", "Start break");
+
+        if (remaining < duration)
+        {
+            var left = remaining.TotalHours >= 1 ? remaining.ToString(@"h\:mm\:ss") : remaining.ToString(@"mm\:ss");
+            return new("Pomodoro paused", $"{left} left. Resume when you're back on it.", "Resume");
+        }
+
+        return new("Timer isn't running", $"Start a {pomodoroMinutes}-minute pomodoro?", "Start");
     }
 
     /// <summary>When the next active-hours window opens at or after <paramref name="now"/>.</summary>
