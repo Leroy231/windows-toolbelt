@@ -98,6 +98,9 @@ public partial class MainWindow : Window
         _timer.Tick += Timer_Tick;
         ResetTimer();
         AutoStartCheckBox.IsChecked = IsAutoStartEnabled();
+        EllipticalRemindersCheckBox.IsChecked = _settings.EllipticalRemindersEnabled;
+        EllipticalRemindersCheckBox.Checked += EllipticalRemindersCheckBox_Changed;
+        EllipticalRemindersCheckBox.Unchecked += EllipticalRemindersCheckBox_Changed;
         StartPauseThumbButton.ImageSource = CreateGlyphIcon("\uE768");
         ResetThumbButton.ImageSource = CreateGlyphIcon("\uE72C");
         SaveLayoutThumbButton.ImageSource = CreateGlyphIcon("\uE74E");
@@ -736,9 +739,11 @@ public partial class MainWindow : Window
 
     private void MaybeShowSittingStartReminder()
     {
-        if (_phase != TimerPhase.Pomodoro ||
-            _currentDeskMode != DeskMode.Sitting ||
-            _sittingStartReminderShown)
+        if (!EllipticalReminders.ShouldShowStart(
+                _settings.EllipticalRemindersEnabled,
+                _phase == TimerPhase.Pomodoro,
+                _currentDeskMode == DeskMode.Sitting,
+                _sittingStartReminderShown))
         {
             return;
         }
@@ -749,17 +754,26 @@ public partial class MainWindow : Window
 
     private void MaybeShowSittingMidpointReminder()
     {
-        if (_phase != TimerPhase.Pomodoro ||
-            _currentDeskMode != DeskMode.Sitting ||
-            !_hasStartedCurrentPomodoro ||
-            _sittingMidpointReminderShown ||
-            _timeRemaining > TimeSpan.FromTicks(_currentPomodoroDuration.Ticks / 2))
+        if (!EllipticalReminders.ShouldShowMidpoint(
+                _settings.EllipticalRemindersEnabled,
+                _phase == TimerPhase.Pomodoro,
+                _currentDeskMode == DeskMode.Sitting,
+                _hasStartedCurrentPomodoro,
+                _sittingMidpointReminderShown,
+                _timeRemaining,
+                _currentPomodoroDuration))
         {
             return;
         }
 
         _sittingMidpointReminderShown = true;
         ShowEllipticalReminderToast(true);
+    }
+
+    private void EllipticalRemindersCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        _settings.EllipticalRemindersEnabled = EllipticalRemindersCheckBox.IsChecked == true;
+        TrySaveSettings();
     }
 
     private void ManageFrequentTimesButton_Click(object sender, RoutedEventArgs e)
@@ -1314,6 +1328,7 @@ public partial class MainWindow : Window
         public int SittingMinutes { get; set; } = TimerDurations.DefaultSittingMinutes;
         public int StandingMinutes { get; set; } = TimerDurations.DefaultStandingMinutes;
         public bool NudgeEnabled { get; set; } = true;
+        public bool EllipticalRemindersEnabled { get; set; } = true;
         public int NudgeGraceMinutes { get; set; } = DefaultNudgeGraceMinutes;
         public int NudgeRepeatMinutes { get; set; } = DefaultNudgeRepeatMinutes;
         public TimeOnly NudgeActiveFrom { get; set; } = DefaultNudgeActiveFrom;
