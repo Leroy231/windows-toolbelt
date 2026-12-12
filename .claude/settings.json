@@ -9,7 +9,10 @@
       "Grep",
       "WebSearch",
       "Task",
-      "mcp__*",
+      "mcp__t3-code",
+      "mcp__claude-artifacts",
+      "mcp__claude-code-remote",
+      "mcp__claude_ai_Todoist",
       "Skill"
     ],
     "deny": [
