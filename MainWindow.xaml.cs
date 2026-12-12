@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -54,6 +55,7 @@ public partial class MainWindow : Window
     private bool _sittingMidpointReminderShown;
     private bool _isUpdatingDeskModeControls;
     private bool _isUpdatingDurationControls;
+    private readonly TimerDropdownPicker _timerDropdownPicker = new();
     private readonly DispatcherTimer _nudgeTimer;
     private DateTime _idleSince = DateTime.Now;
     private DateTime? _lastNudgeAt;
@@ -543,7 +545,12 @@ public partial class MainWindow : Window
         foreach (var box in new[] { CurrentMinutesComboBox, SittingDefaultComboBox, StandingDefaultComboBox })
         {
             foreach (var minutes in TimerDurations.Steps)
-                box.Items.Add(new ComboBoxItem { Content = TimerDurations.FormatStep(minutes), Tag = minutes });
+            {
+                var item = new ComboBoxItem { Content = TimerDurations.FormatStep(minutes), Tag = minutes };
+                if (box == CurrentMinutesComboBox)
+                    item.PreviewMouseLeftButtonUp += CurrentMinutesItem_PreviewMouseLeftButtonUp;
+                box.Items.Add(item);
+            }
         }
 
         SelectStep(SittingDefaultComboBox, _settings.SittingMinutes);
@@ -562,13 +569,31 @@ public partial class MainWindow : Window
     private static void SelectStep(ComboBox box, int? minutes) =>
         box.SelectedItem = box.Items.OfType<ComboBoxItem>().FirstOrDefault(item => item.Tag is int value && value == minutes);
 
+    // Picking a length in the Timer dropdown starts a pomodoro of that length straight away.
     private void CurrentMinutesComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_isUpdatingDurationControls || CurrentMinutesComboBox.SelectedItem is not ComboBoxItem { Tag: int minutes })
             return;
 
+        StartPickedMinutes(_timerDropdownPicker.SelectionChanged(minutes, CurrentMinutesComboBox.IsDropDownOpen));
+    }
+
+    private void CurrentMinutesItem_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is ComboBoxItem { Tag: int minutes })
+            _timerDropdownPicker.ItemClicked(minutes);
+    }
+
+    private void CurrentMinutesComboBox_DropDownClosed(object? sender, EventArgs e) =>
+        StartPickedMinutes(_timerDropdownPicker.DropDownClosed());
+
+    private void StartPickedMinutes(int? minutes)
+    {
+        if (minutes is not { } value)
+            return;
+
         StopFlashTaskbar();
-        SetPomodoroMinutes(minutes, false);
+        SetPomodoroMinutes(value, true);
     }
 
     private void DeskDefaultComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)

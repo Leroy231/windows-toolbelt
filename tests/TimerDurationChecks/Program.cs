@@ -13,6 +13,7 @@ internal static class Program
             DeskDefaults();
             UntouchedPomodoro();
             Labels();
+            DropdownPicks();
             Console.WriteLine($"PASS: {_checks} timer duration checks.");
             return 0;
         }
@@ -70,6 +71,30 @@ internal static class Program
     {
         Check(TimerDurations.FormatStep(5) == "5 min", "label for 5 minutes");
         Check(TimerDurations.FormatStep(60) == "60 min", "label for 60 minutes");
+    }
+
+    private static void DropdownPicks()
+    {
+        var picker = new TimerDropdownPicker();
+        picker.ItemClicked(25);
+        Check(picker.SelectionChanged(25, isDropDownOpen: true) == null, "a pick in the open list waits for it to close");
+        Check(picker.DropDownClosed() == 25, "closing after a pick starts that length");
+        Check(picker.DropDownClosed() == null, "a pick starts only once");
+
+        picker.ItemClicked(40);
+        Check(picker.DropDownClosed() == 40, "picking the length already shown still starts it");
+
+        Check(picker.DropDownClosed() == null, "closing the list without a pick starts nothing");
+
+        Check(picker.SelectionChanged(35, isDropDownOpen: true) == null, "keyboard choice in the open list waits");
+        Check(picker.DropDownClosed() == 35, "keyboard choice starts when the list closes");
+
+        Check(picker.SelectionChanged(15, isDropDownOpen: false) == 15, "a change on the closed box starts at once");
+        Check(picker.DropDownClosed() == null, "a change on the closed box leaves nothing pending");
+
+        picker.ItemClicked(10);
+        Check(picker.SelectionChanged(20, isDropDownOpen: false) == 20, "a closed-box change replaces a stale pick");
+        Check(picker.DropDownClosed() == null, "the stale pick does not start later");
     }
 
     private static void Check(bool condition, string label)

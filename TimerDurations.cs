@@ -29,3 +29,34 @@ public static class TimerDurations
 
     public static string FormatStep(int minutes) => $"{minutes} min";
 }
+
+// Turns the Timer dropdown's events into one "start at N minutes" per pick. A click on the
+// length already shown changes no selection, so item clicks count as picks too, and a pick
+// made in the open list starts only once the list closes.
+public sealed class TimerDropdownPicker
+{
+    private int? _pending;
+
+    public void ItemClicked(int minutes) => _pending = minutes;
+
+    // Returns the length to start now, or null while the list is still open.
+    public int? SelectionChanged(int minutes, bool isDropDownOpen)
+    {
+        if (isDropDownOpen)
+        {
+            _pending = minutes;
+            return null;
+        }
+
+        _pending = null;
+        return minutes;
+    }
+
+    // Returns the length picked while the list was open, if any.
+    public int? DropDownClosed()
+    {
+        var minutes = _pending;
+        _pending = null;
+        return minutes;
+    }
+}
